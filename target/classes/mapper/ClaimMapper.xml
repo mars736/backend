@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.t43.mapper.ClaimMapper">
+    <select id="account" resultType="edu.t43.entity.User">
+        SELECT id, password_hash AS passwordHash, role FROM sys_user WHERE username = #{username}
+    </select>
+    <select id="user" resultType="edu.t43.vo.UserVO">
+        SELECT id, username, display_name AS displayName, role FROM sys_user WHERE id = #{id}
+    </select>
+    <insert id="insertUser" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO sys_user(username, password_hash, display_name, role)
+        VALUES(#{username}, #{passwordHash}, #{displayName}, 1)
+    </insert>
+    <insert id="insertClaim" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO claim_application(item_id, student_id, claim_reason, status)
+        VALUES(#{itemId}, #{studentId}, #{claimReason}, 0)
+    </insert>
+    <sql id="mineFilter">
+        WHERE a.student_id = #{studentId}
+        <if test="status != null">AND a.status = #{status}</if>
+    </sql>
+    <select id="mine" resultType="edu.t43.vo.ClaimSummaryVO">
+        SELECT a.id AS claimId, a.item_id AS itemId, i.item_name AS itemName, a.status, a.created_at AS createdAt
+        FROM claim_application a JOIN lost_item i ON i.id = a.item_id
+        <include refid="mineFilter"/> ORDER BY a.created_at DESC, a.id DESC LIMIT #{offset}, #{pageSize}
+    </select>
+    <select id="countMine" resultType="long">
+        SELECT COUNT(*) FROM claim_application a <include refid="mineFilter"/>
+    </select>
+    <select id="claim" resultType="edu.t43.vo.ClaimDetailVO">
+        SELECT a.id AS claimId, a.item_id AS itemId, a.student_id AS studentId, i.item_name AS itemName, a.status,
+          a.claim_reason AS claimReason, a.proof_count AS proofCount, a.created_at AS createdAt,
+          r.decision, r.comment, s.name AS storageName, s.address AS storageAddress
+        FROM claim_application a JOIN lost_item i ON i.id = a.item_id
+        JOIN storage_location s ON s.id = i.storage_id
+        LEFT JOIN review_record r ON r.claim_id = a.id
+        WHERE a.id = #{id}
+    </select>
+    <select id="proofs" resultType="edu.t43.vo.ProofVO">
+        SELECT id AS proofId, content, created_at AS createdAt FROM claim_proof WHERE claim_id = #{id}
+        ORDER BY created_at, id
+    </select>
+    <select id="logs" resultType="edu.t43.vo.ClaimLogVO">
+        SELECT from_status AS fromStatus, to_status AS toStatus, created_at AS createdAt, remark
+        FROM claim_status_log WHERE claim_id = #{id} ORDER BY created_at, id
+    </select>
+    <insert id="insertProof" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO claim_proof(claim_id, content) VALUES(#{claimId}, #{content})
+    </insert>
+    <update id="pendingProof">
+        UPDATE claim_application SET proof_count = proof_count + 1
+        WHERE id = #{id} AND student_id = #{studentId} AND status = 0
+    </update>
+    <update id="changeClaim">
+        UPDATE claim_application SET status = #{status} WHERE id = #{id} AND status = #{oldStatus}
+    </update>
+    <insert id="logClaim">
+        INSERT INTO claim_status_log(claim_id, operator_id, from_status, to_status, remark)
+        VALUES(#{id}, #{operatorId}, #{oldStatus}, #{status}, #{remark})
+    </insert>
+</mapper>
