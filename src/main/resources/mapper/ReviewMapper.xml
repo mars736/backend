@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.t43.mapper.ReviewMapper">
+    <sql id="reviewJoins">
+        FROM claim_application a JOIN lost_item i ON i.id=a.item_id JOIN sys_user u ON u.id=a.student_id
+        LEFT JOIN review_record r ON r.claim_id=a.id
+    </sql>
+    <sql id="reviewFilter">
+        <choose><when test="tab == 'history'">WHERE r.id IS NOT NULL</when><otherwise>WHERE a.status=0</otherwise></choose>
+    </sql>
+    <select id="reviews" resultType="map">
+        SELECT a.id AS claimId,i.item_name AS itemName,u.display_name AS studentName,a.status,a.created_at AS createdAt
+        <include refid="reviewJoins"/> <include refid="reviewFilter"/>
+        ORDER BY a.created_at DESC,a.id DESC LIMIT #{offset},#{pageSize}
+    </select>
+    <select id="countReviews" resultType="long">
+        SELECT COUNT(*) <include refid="reviewJoins"/> <include refid="reviewFilter"/>
+    </select>
+    <select id="detail" resultType="map">
+        SELECT a.id AS claimId,i.item_name AS itemName,i.image_url AS imageUrl,i.hidden_feature AS hiddenFeature,
+          n.claim_hint AS claimHint,u.display_name AS studentName,a.claim_reason AS claimReason,a.status,
+          a.created_at AS createdAt,r.decision,r.comment
+        <include refid="reviewJoins"/> LEFT JOIN item_notice n ON n.item_id=i.id WHERE a.id=#{id}
+    </select>
+    <insert id="insertReview">
+        INSERT INTO review_record(claim_id,reviewer_id,decision,comment)
+        VALUES(#{claimId},#{operatorId},#{decision},#{comment})
+    </insert>
+    <insert id="insertTransfer" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO storage_transfer(item_id,operator_id,from_storage_id,to_storage_id,remark)
+        VALUES(#{itemId},#{operatorId},#{fromId},#{toId},#{remark})
+    </insert>
+    <select id="transfers" resultType="map">
+        SELECT t.id, f.name AS fromName, s.name AS toName, t.remark, t.created_at AS createdAt
+        FROM storage_transfer t JOIN storage_location f ON f.id=t.from_storage_id
+        JOIN storage_location s ON s.id=t.to_storage_id WHERE t.item_id=#{itemId} ORDER BY t.id DESC
+    </select>
+    <sql id="pendingFrom">
+        FROM claim_application a JOIN lost_item i ON i.id=a.item_id
+        JOIN sys_user u ON u.id=a.student_id JOIN storage_location s ON s.id=i.storage_id
+        WHERE a.status=1 AND i.status=3
+        <if test="claimId != null">AND a.id=#{claimId}</if>
+    </sql>
+    <select id="pending" resultType="map">
+        SELECT a.id AS claimId, i.id AS itemId, i.item_name AS itemName, u.display_name AS studentName,
+          s.id AS storageId,s.name AS storageName
+        <include refid="pendingFrom"/> ORDER BY a.id DESC LIMIT #{offset},#{pageSize}
+    </select>
+    <select id="countPending" resultType="long">SELECT COUNT(*) <include refid="pendingFrom"/></select>
+    <sql id="returnFrom">
+        FROM return_record r JOIN lost_item i ON i.id=r.item_id JOIN claim_application a ON a.id=r.claim_id
+        JOIN sys_user u ON u.id=a.student_id JOIN sys_user o ON o.id=r.operator_id
+        JOIN storage_location s ON s.id=r.storage_id
+        <if test="claimId != null">WHERE r.claim_id=#{claimId}</if>
+    </sql>
+    <select id="returns" resultType="map">
+        SELECT r.id AS returnId,r.claim_id AS claimId,i.item_name AS itemName,u.display_name AS studentName,
+          o.display_name AS operatorName,s.name AS storageName,r.created_at AS returnedAt
+        <include refid="returnFrom"/> ORDER BY r.id DESC LIMIT #{offset},#{pageSize}
+    </select>
+    <select id="countReturns" resultType="long">SELECT COUNT(*) <include refid="returnFrom"/></select>
+    <insert id="insertReturn" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO return_record(item_id,claim_id,operator_id,storage_id,remark)
+        VALUES(#{itemId},#{claimId},#{operatorId},#{storageId},#{remark})
+    </insert>
+    <select id="returnDetail" resultType="map">
+        SELECT id AS returnId,created_at AS returnedAt FROM return_record WHERE id=#{id}
+    </select>
+    <select id="itemCounts" resultType="map">SELECT status,COUNT(*) AS total FROM lost_item GROUP BY status</select>
+    <select id="countClaims" resultType="long">SELECT COUNT(*) FROM claim_application WHERE status=#{status}</select>
+    <insert id="logItem">
+        INSERT INTO item_status_log(item_id,operator_id,from_status,to_status,remark)
+        VALUES(#{id},#{operatorId},#{oldStatus},#{status},#{remark})
+    </insert>
+</mapper>
