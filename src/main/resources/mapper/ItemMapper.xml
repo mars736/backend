@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="edu.t43.mapper.ItemMapper">
+    <insert id="insertItem" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO lost_item(item_name,category_id,storage_id,found_location,found_time,description,hidden_feature,image_url,status,registrar_id)
+        VALUES(#{itemName},#{categoryId},#{storageId},#{foundLocation},#{foundTime},#{description},#{hiddenFeature},#{imageUrl},0,#{operatorId})
+    </insert>
+    <update id="editItem">
+        UPDATE lost_item SET item_name=#{itemName}, category_id=#{categoryId}, storage_id=#{storageId},
+          found_location=#{foundLocation}, found_time=#{foundTime}, description=#{description},
+          hidden_feature=#{hiddenFeature}, image_url=#{imageUrl} WHERE id=#{id} AND status=0
+    </update>
+    <update id="changeItem">
+        UPDATE lost_item SET status=#{status} WHERE id=#{id} AND status=#{oldStatus}
+    </update>
+    <update id="returnItem">
+        UPDATE lost_item SET status=4 WHERE id=#{id} AND status=3 AND storage_id=#{storageId}
+    </update>
+    <update id="moveItem">
+        UPDATE lost_item SET storage_id=#{toId} WHERE id=#{id} AND status IN (0,1,2,3) AND storage_id=#{fromId}
+    </update>
+    <select id="lockItem" resultType="edu.t43.entity.LostItem">
+        SELECT status, image_url AS imageUrl FROM lost_item WHERE id=#{id} FOR UPDATE
+    </select>
+    <insert id="insertNotice" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO item_notice(item_id,publisher_id,claim_hint) VALUES(#{itemId},#{operatorId},#{claimHint})
+    </insert>
+    <sql id="joins">
+        FROM lost_item i JOIN item_category c ON c.id=i.category_id
+        JOIN storage_location s ON s.id=i.storage_id LEFT JOIN item_notice n ON n.item_id=i.id
+    </sql>
+    <sql id="publicGuard">
+        <if test="!manage">AND i.status=1 AND n.id IS NOT NULL</if>
+    </sql>
+    <sql id="filters">
+        <where>
+            <include refid="publicGuard"/>
+            <if test="manage and status != null">AND i.status=#{status}</if>
+            <if test="itemName != null">AND i.item_name LIKE CONCAT('%', #{itemName}, '%')</if>
+            <if test="categoryId != null">AND i.category_id=#{categoryId}</if>
+            <if test="storageId != null">AND i.storage_id=#{storageId}</if>
+            <if test="foundLocation != null">AND i.found_location LIKE CONCAT('%', #{foundLocation}, '%')</if>
+            <if test="startTime != null">AND i.found_time &gt;= #{startTime}</if>
+            <if test="endTime != null">AND i.found_time &lt; #{endTime}</if>
+        </where>
+    </sql>
+    <sql id="publicFields">
+        i.id AS itemId,i.item_name AS itemName,c.name AS categoryName,i.found_location AS foundLocation,
+        i.found_time AS foundTime,s.name AS storageName,
+        CASE WHEN i.status &gt; 0 THEN i.image_url ELSE NULL END AS imageUrl,i.status
+    </sql>
+    <select id="list" resultType="edu.t43.vo.ItemSummaryVO">
+        SELECT <include refid="publicFields"/> <include refid="joins"/> <include refid="filters"/>
+        ORDER BY i.found_time DESC,i.id DESC LIMIT #{offset},#{pageSize}
+    </select>
+    <select id="count" resultType="long">
+        SELECT COUNT(*) <include refid="joins"/> <include refid="filters"/>
+    </select>
+    <select id="detail" resultType="edu.t43.vo.ItemDetailVO">
+        SELECT <include refid="publicFields"/>,i.description,n.claim_hint AS claimHint
+        <if test="manage">,i.category_id AS categoryId,i.storage_id AS storageId,i.hidden_feature AS hiddenFeature</if>
+        <include refid="joins"/> WHERE i.id=#{id} <include refid="publicGuard"/>
+    </select>
+    <select id="categories" resultType="edu.t43.entity.Category">SELECT id,name FROM item_category ORDER BY name,id</select>
+    <select id="locations" resultType="edu.t43.entity.StorageLocation">SELECT id,name,address FROM storage_location ORDER BY name,id</select>
+    <select id="countCategory" resultType="long">SELECT COUNT(*) FROM item_category WHERE id=#{id}</select>
+    <select id="countLocation" resultType="long">SELECT COUNT(*) FROM storage_location WHERE id=#{id}</select>
+    <insert id="insertCategory" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO item_category(name) VALUES(#{name})
+    </insert>
+    <insert id="insertLocation" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO storage_location(name,address) VALUES(#{name},#{address})
+    </insert>
+</mapper>
