@@ -1,75 +1,133 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- 将审核、交接、归还和统计 SQL 绑定到 ReviewMapper 接口的同名方法。 -->
 <mapper namespace="edu.t43.mapper.ReviewMapper">
+    <!-- 关联认领申请、失物、申请人和审核记录。左连接保留还没有审核记录的申请。 -->
     <sql id="reviewJoins">
         FROM claim_application a JOIN lost_item i ON i.id=a.item_id JOIN sys_user u ON u.id=a.student_id
         LEFT JOIN review_record r ON r.claim_id=a.id
     </sql>
+    <!-- 筛选待审核申请和审核历史。待审核要求申请状态为 0，审核历史要求存在审核记录。 -->
     <sql id="reviewFilter">
         <choose><when test="tab == 'history'">WHERE r.id IS NOT NULL</when><otherwise>WHERE a.status=0</otherwise></choose>
     </sql>
-    <select id="reviews" resultType="map">
+
+
+    <!--分页查询审核记录表-->
+    <!-- 分页查询待审核申请或审核历史，返回申请编号、物品名称、申请人、状态和申请时间。 -->
+    <select id="reviews" resultType="edu.t43.vo.ReviewSummaryVO">
         SELECT a.id AS claimId,i.item_name AS itemName,u.display_name AS studentName,a.status,a.created_at AS createdAt
+        <!-- 复用关联和筛选条件，按申请时间和申请编号倒序排列，再取当前页。 -->
         <include refid="reviewJoins"/> <include refid="reviewFilter"/>
         ORDER BY a.created_at DESC,a.id DESC LIMIT #{offset},#{pageSize}
     </select>
+
+    <!--用于统计符合查询条件的记录总数（①审核历史记录②待审核记录）-->
+    <!-- 统计符合审核分类的申请总数，供前端计算总页数。 -->
     <select id="countReviews" resultType="long">
         SELECT COUNT(*) <include refid="reviewJoins"/> <include refid="reviewFilter"/>
     </select>
-    <select id="detail" resultType="map">
+
+    <!--detail 查询审核详情-->
+    <!-- 查询认领申请详情，展示物品隐藏特征和认领理由，供审核员核验。 -->
+    <select id="detail" resultType="edu.t43.vo.ReviewDetailVO">
         SELECT a.id AS claimId,i.item_name AS itemName,i.image_url AS imageUrl,i.hidden_feature AS hiddenFeature,
-          n.claim_hint AS claimHint,u.display_name AS studentName,a.claim_reason AS claimReason,a.status,
-          a.created_at AS createdAt,r.decision,r.comment
+        n.claim_hint AS claimHint,u.display_name AS studentName,a.claim_reason AS claimReason,a.status,
+        a.created_at AS createdAt,r.decision,r.comment
+        <!-- 左连接公示信息，保留未匹配公示的申请。补充凭证另行查询，避免详情重复。 -->
         <include refid="reviewJoins"/> LEFT JOIN item_notice n ON n.item_id=i.id WHERE a.id=#{id}
     </select>
+
+    <!--插入审核记录-->
+    <!-- 保存审核记录，将审核员编号、决定和意见关联到认领申请。 -->
     <insert id="insertReview">
         INSERT INTO review_record(claim_id,reviewer_id,decision,comment)
         VALUES(#{claimId},#{operatorId},#{decision},#{comment})
     </insert>
+
+    <!--insertTransfer 插入交接记录-->
+    <!-- 保存物品交接记录并回填交接编号，物品当前位置由 ItemMapper.moveItem 更新。 -->
     <insert id="insertTransfer" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO storage_transfer(item_id,operator_id,from_storage_id,to_storage_id,remark)
         VALUES(#{itemId},#{operatorId},#{fromId},#{toId},#{remark})
     </insert>
-    <select id="transfers" resultType="map">
+
+    <!--11111111.20transfers 查询交接历史-->
+    <!-- 查询物品交接历史，分别关联原保管点和目标保管点，按交接编号倒序排列。 -->
+    <select id="transfers" resultType="edu.t43.vo.TransferVO">
         SELECT t.id, f.name AS fromName, s.name AS toName, t.remark, t.created_at AS createdAt
         FROM storage_transfer t JOIN storage_location f ON f.id=t.from_storage_id
         JOIN storage_location s ON s.id=t.to_storage_id WHERE t.item_id=#{itemId} ORDER BY t.id DESC
     </select>
+
+
+    <!-- 筛选待归还物品。申请已通过且物品待归还，保管点取自物品的当前位置。 -->
     <sql id="pendingFrom">
         FROM claim_application a JOIN lost_item i ON i.id=a.item_id
         JOIN sys_user u ON u.id=a.student_id JOIN storage_location s ON s.id=i.storage_id
         WHERE a.status=1 AND i.status=3
+        <!-- 按需筛选指定申请，在已有条件后追加 AND。 -->
         <if test="claimId != null">AND a.id=#{claimId}</if>
     </sql>
-    <select id="pending" resultType="map">
+
+    <!--待归还列表及数量-->
+    <!-- 查询待归还物品及领取学生、当前保管点，按申请编号倒序分页。 -->
+    <select id="pending" resultType="edu.t43.vo.PendingReturnVO">
         SELECT a.id AS claimId, i.id AS itemId, i.item_name AS itemName, u.display_name AS studentName,
-          s.id AS storageId,s.name AS storageName
+        s.id AS storageId,s.name AS storageName
         <include refid="pendingFrom"/> ORDER BY a.id DESC LIMIT #{offset},#{pageSize}
     </select>
+    <!-- 统计待归还物品总数，与列表使用相同条件，不分页。 -->
     <select id="countPending" resultType="long">SELECT COUNT(*) <include refid="pendingFrom"/></select>
+
+
+
+    <!-- 关联归还记录、物品、申请、领取学生和经办保管员，按归还记录中的保管点编号查询地点。 -->
     <sql id="returnFrom">
         FROM return_record r JOIN lost_item i ON i.id=r.item_id JOIN claim_application a ON a.id=r.claim_id
         JOIN sys_user u ON u.id=a.student_id JOIN sys_user o ON o.id=r.operator_id
         JOIN storage_location s ON s.id=r.storage_id
+        <!-- 按需筛选已归还物品。仅在传入 claimId 时生成 WHERE 条件。 -->
         <if test="claimId != null">WHERE r.claim_id=#{claimId}</if>
     </sql>
-    <select id="returns" resultType="map">
+
+    <!--已归还记录及数量-->
+    <!-- 查询已归还物品，返回物品名称、领取学生、经办保管员、归还地点和时间，按归还编号倒序分页。 -->
+    <select id="returns" resultType="edu.t43.vo.ReturnVO">
         SELECT r.id AS returnId,r.claim_id AS claimId,i.item_name AS itemName,u.display_name AS studentName,
-          o.display_name AS operatorName,s.name AS storageName,r.created_at AS returnedAt
+        o.display_name AS operatorName,s.name AS storageName,r.created_at AS returnedAt
         <include refid="returnFrom"/> ORDER BY r.id DESC LIMIT #{offset},#{pageSize}
     </select>
+    <!-- 统计已归还物品总数，与归还列表使用相同的关联和筛选条件。 -->
     <select id="countReturns" resultType="long">SELECT COUNT(*) <include refid="returnFrom"/></select>
+
+
+    <!--插入归还记录-->
+    <!-- 保存归还记录，写入物品、申请、经办保管员、保管点和备注，回填归还编号。 -->
     <insert id="insertReturn" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO return_record(item_id,claim_id,operator_id,storage_id,remark)
         VALUES(#{itemId},#{claimId},#{operatorId},#{storageId},#{remark})
     </insert>
-    <select id="returnDetail" resultType="map">
+
+    <!--220000查询回执（归还记录）-->
+    <!-- 查询归还回执。确认归还后，用新生成的归还编号查询归还时间。 -->
+    <select id="returnDetail" resultType="edu.t43.vo.ReturnReceiptVO">
         SELECT id AS returnId,created_at AS returnedAt FROM return_record WHERE id=#{id}
     </select>
-    <select id="itemCounts" resultType="map">SELECT status,COUNT(*) AS total FROM lost_item GROUP BY status</select>
+
+    <!--3333按物品状态分组统计-->
+    <!-- 按物品状态分组统计数量。未出现的状态在业务层补零。 -->
+    <select id="itemCounts" resultType="edu.t43.vo.StatusCountVO">SELECT status,COUNT(*) AS total FROM lost_item GROUP BY status</select>
+
+    <!--4222按申请状态统计数量-->
+    <!-- 按申请状态统计认领数量，供业务层计算认领成功率。 -->
     <select id="countClaims" resultType="long">SELECT COUNT(*) FROM claim_application WHERE status=#{status}</select>
+
+    <!--插入物品状态日志-->
+    <!-- 写入物品状态日志，记录物品编号、操作人、状态变化和备注。 -->
     <insert id="logItem">
         INSERT INTO item_status_log(item_id,operator_id,from_status,to_status,remark)
         VALUES(#{id},#{operatorId},#{oldStatus},#{status},#{remark})
     </insert>
+
 </mapper>
