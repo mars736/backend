@@ -1,5 +1,7 @@
 package edu.t43.controller;
 
+import edu.t43.common.PageResult;
+import edu.t43.common.Result;
 import edu.t43.dto.ClaimForm;
 import edu.t43.dto.LoginForm;
 import edu.t43.dto.ProofForm;
@@ -17,6 +19,7 @@ import edu.t43.vo.UserVO;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.web.bind.annotation.*;
+import edu.t43.exception.BusinessException;
 
 @RestController
 @RequestMapping("/api")
@@ -49,7 +52,7 @@ public class ClaimController {
 
     @GetMapping("/claims/mine")
     public Result<PageResult<ClaimSummaryVO>> mine(@RequestParam(required = false) Integer status, @RequestParam(defaultValue = "1") int pageNum,
-                          @RequestParam(defaultValue = "10") int pageSize, HttpServletRequest request) {
+                                                   @RequestParam(defaultValue = "10") int pageSize, HttpServletRequest request) {
         return Result.ok(claims.mine(Auth.require(request, Auth.STUDENT), status, pageNum, pageSize));
     }
 
